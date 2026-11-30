@@ -592,6 +592,13 @@ enum {
 /* must be large enough to have a negligible runtime cost and small
    enough to call the interrupt callback often. */
 /* Melt: overridable; the Mac builds ask for it more often (plat_busy keeps the window alive from it) */
+/* Melt: the host's tick for long stretches that never reach js_poll_interrupts: allocation and freeing (reading bytecode, atoms, the
+   prelude's install loops, freeing a heap), the garbage collector's walks and the bytecode checksum.  The hook only lets the host
+   animate its loading indicators (plat_busy): it must not run JS, allocate in the JS heap or throw. */
+void (*js_melt_tick)(void);
+static unsigned js_melt_tick_n;
+#define MELT_TICK(mask) do { if (js_melt_tick && !(++js_melt_tick_n & (mask))) js_melt_tick(); } while (0)
+
 #ifndef JS_INTERRUPT_COUNTER_INIT
 #define JS_INTERRUPT_COUNTER_INIT 10000
 #endif
@@ -2072,6 +2079,7 @@ void *js_calloc_rt(JSRuntime *rt, size_t count, size_t size)
         return NULL;
     }
 
+    MELT_TICK(15);
     ptr = js_arena_calloc(rt, count, size);
     if (!ptr) {
         s->limit_hit = 1;   /* Melt: */
@@ -2100,6 +2108,7 @@ void *js_malloc_rt(JSRuntime *rt, size_t size)
         return NULL;
     }
 
+    MELT_TICK(15);
     ptr = js_arena_malloc(rt, size);
     if (!ptr) {
         s->limit_hit = 1;   /* Melt: */
@@ -2128,6 +2137,7 @@ void js_free_rt(JSRuntime *rt, void *ptr)
     s->malloc_count--;
     s->malloc_size -= free_size;
     js_arena_free(rt, ptr);
+    MELT_TICK(15);
 }
 
 void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
@@ -2152,6 +2162,7 @@ void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
         return NULL;
     }
 
+    MELT_TICK(15);
     ptr = js_arena_realloc(rt, ptr, size);
     if (!ptr) {
         s->limit_hit = 1;   /* Melt: */
@@ -7682,6 +7693,7 @@ static void gc_decref(JSRuntime *rt)
     list_for_each_safe(el, el1, &rt->gc_obj_list) {
         p = list_entry(el, JSGCObjectHeader, link);
         assert(JS_GC_MARK(p) == 0);
+        MELT_TICK(15);
         mark_children(rt, p, gc_decref_child);
         JS_GC_MARK(p) = 1;
         if (JS_REF_COUNT(p) == 0) {
@@ -7718,12 +7730,14 @@ static void gc_scan(JSRuntime *rt)
         p = list_entry(el, JSGCObjectHeader, link);
         assert(JS_REF_COUNT(p) > 0);
         JS_GC_MARK(p) = 0; /* reset the mark for the next GC call */
+        MELT_TICK(15);
         mark_children(rt, p, gc_scan_incref_child);
     }
 
     /* restore the refcount of the objects to be deleted. */
     list_for_each(el, &rt->tmp_obj_list) {
         p = list_entry(el, JSGCObjectHeader, link);
+        MELT_TICK(15);
         mark_children(rt, p, gc_scan_incref_child2);
     }
 }
@@ -40328,6 +40342,8 @@ static uint32_t bc_csum(const uint8_t *p, size_t n)
     for (i = 0; i+4 < n; i += 4) {
         h += get_u32(p+i);
         h *= 0x9e370001;
+        if (!(i & 4095))
+            MELT_TICK(0);
     }
     a = b = c = 0;
     switch (n-i) {
@@ -42191,6 +42207,7 @@ static JSValue JS_ReadObjectRec(BCReaderState *s)
     if (js_check_stack_overflow(ctx->rt, 0))
         return JS_ThrowStackOverflow(ctx);
 
+    MELT_TICK(15);
     if (bc_get_u8(s, &tag))
         return JS_EXCEPTION;
 
