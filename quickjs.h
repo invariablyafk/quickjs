@@ -553,6 +553,9 @@ JS_EXTERN void JS_MeltSetMissingPropHook(JSMeltMissingPropHook fn);
 JS_EXTERN unsigned JS_MeltStackOverflows(JSRuntime *rt);   /* stack overflow RangeErrors thrown since the runtime began */
 JS_EXTERN JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque);
 JS_EXTERN void JS_FreeRuntime(JSRuntime *rt);
+/* Melt: frees a runtime and its contexts and objects wholesale, without releasing them one by one; only when the host's classes have no finalizers */
+JS_EXTERN bool JS_CanDiscardRuntime(JSRuntime *rt);
+JS_EXTERN void JS_DiscardRuntime(JSRuntime *rt);
 JS_EXTERN void *JS_GetRuntimeOpaque(JSRuntime *rt);
 JS_EXTERN void JS_SetRuntimeOpaque(JSRuntime *rt, void *opaque);
 JS_EXTERN int JS_AddRuntimeFinalizer(JSRuntime *rt,

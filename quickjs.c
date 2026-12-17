@@ -347,6 +347,7 @@ typedef struct JSArena {
 } JSArena;
 
 typedef struct JSArenaState {
+    struct list_head large_list;   /* Melt: every large block (a struct list_head sits in front of its header), for JS_DiscardRuntime */
     struct list_head arena_list[JS_ARENA_BLOCK_SIZE_COUNT];
     struct list_head free_arena_list[JS_ARENA_BLOCK_SIZE_COUNT];
     _Alignas(JS_ARENA_ALIGN) uint8_t zero_size_block[sizeof(JSMallocBlockHeader)];
@@ -383,6 +384,7 @@ struct JSRuntime {
     /* Melt: the one block of a lazily read file (JS_ReadObjectLazy) that all of the runtime's files share */
     uint8_t *bc_blk;
     struct JSBCFile *bc_blk_file;   /* the file the block's bytes came from (NULL: none valid) */
+    struct list_head bc_files;      /* Melt: the lazily read files that are open */
     size_t bc_blk_off, bc_blk_len;
     size_t bc_blk_size;             /* Melt: the block's size (JS_SetBCBlockSize; 0: JS_BC_BLOCK_SIZE) */
 
@@ -959,6 +961,7 @@ typedef struct JSFunctionBytecode {
 #define JS_BC_BLOCK_SIZE 8192
 
 struct JSBCFile {
+    struct list_head link;    /* in rt->bc_files while the file is open: JS_DiscardRuntime closes the ones left */
     int ref_count;
     JSBCReadFunc *read;
     JSBCCloseFunc *close;
@@ -1830,6 +1833,7 @@ static void js_arena_init(JSRuntime *rt)
     JSArenaState *s = &rt->arena_state;
     int i;
     arena_zero_block(rt)->u.block_idx = JS_ARENA_FREE_NIL;
+    init_list_head(&s->large_list);
     for (i = 0; i < JS_ARENA_BLOCK_SIZE_COUNT; i++) {
         init_list_head(&s->arena_list[i]);
         init_list_head(&s->free_arena_list[i]);
@@ -1871,13 +1875,23 @@ static no_inline JSArena *arena_new(JSRuntime *rt, int block_size_idx)
     return ar;
 }
 
+/* Melt: a large block is [struct list_head][JSMallocBlockHeader][user data]; the list is the runtime's
+   large_list, which JS_DiscardRuntime walks to free them without visiting the objects */
+static inline struct list_head *arena_large_link(JSMallocBlockHeader *b)
+{
+    return (struct list_head *)((uint8_t *)b - sizeof(struct list_head));
+}
+
 static no_inline void *arena_malloc_large(JSRuntime *rt, size_t size)
 {
     JSMallocBlockHeader *b;
-    b = rt->mf.js_malloc(rt->malloc_state.opaque,
-                         sizeof(JSMallocBlockHeader) + size);
-    if (!b)
+    struct list_head *l;
+    l = rt->mf.js_malloc(rt->malloc_state.opaque,
+                         sizeof(struct list_head) + sizeof(JSMallocBlockHeader) + size);
+    if (!l)
         return NULL;
+    list_add(l, &rt->arena_state.large_list);
+    b = (JSMallocBlockHeader *)(l + 1);
     b->u.block_idx = JS_ARENA_FREE_NIL;
     b->block_size_idx = 0xff; /* fail safe */
     return b->user_data;
@@ -1886,10 +1900,13 @@ static no_inline void *arena_malloc_large(JSRuntime *rt, size_t size)
 static no_inline void *arena_calloc_large(JSRuntime *rt, size_t size)
 {
     JSMallocBlockHeader *b;
-    b = rt->mf.js_calloc(rt->malloc_state.opaque, 1,
-                         sizeof(JSMallocBlockHeader) + size);
-    if (!b)
+    struct list_head *l;
+    l = rt->mf.js_calloc(rt->malloc_state.opaque, 1,
+                         sizeof(struct list_head) + sizeof(JSMallocBlockHeader) + size);
+    if (!l)
         return NULL;
+    list_add(l, &rt->arena_state.large_list);
+    b = (JSMallocBlockHeader *)(l + 1);
     b->u.block_idx = JS_ARENA_FREE_NIL;
     b->block_size_idx = 0xff; /* fail safe */
     return b->user_data;
@@ -1946,7 +1963,9 @@ MELT_HOT static void js_arena_free(JSRuntime *rt, void *ptr)
         if (b == arena_zero_block(rt)) {
             /* nothing to do */
         } else {
-            rt->mf.js_free(rt->malloc_state.opaque, b);
+            struct list_head *l = arena_large_link(b);
+            list_del(l);
+            rt->mf.js_free(rt->malloc_state.opaque, l);
         }
     } else {
         unsigned int block_idx = b->u.block_idx;
@@ -1980,9 +1999,9 @@ MELT_HOT static size_t js_arena_usable_size(JSRuntime *rt, const void *ptr)
         if (b == arena_zero_block(rt)) {
             return 0;
         } else {
-            size_t size = rt->mf.js_malloc_usable_size(b);
+            size_t size = rt->mf.js_malloc_usable_size(arena_large_link((JSMallocBlockHeader *)b));
             if (size != 0)
-                size -= sizeof(JSMallocBlockHeader);
+                size -= sizeof(struct list_head) + sizeof(JSMallocBlockHeader);
             return size;
         }
     } else {
@@ -2001,10 +2020,16 @@ MELT_HOT static void *js_arena_realloc(JSRuntime *rt, void *ptr, size_t size)
             return js_arena_malloc(rt, size);
         } else {
             JSMallocBlockHeader *nb;
-            nb = rt->mf.js_realloc(rt->malloc_state.opaque, b,
-                                   sizeof(JSMallocBlockHeader) + size);
-            if (!nb)
+            struct list_head *l = arena_large_link(b), *nl;
+            list_del(l);            /* the block may move: unlinked while it does */
+            nl = rt->mf.js_realloc(rt->malloc_state.opaque, l,
+                                   sizeof(struct list_head) + sizeof(JSMallocBlockHeader) + size);
+            if (!nl) {
+                list_add(l, &rt->arena_state.large_list);
                 return NULL;
+            }
+            list_add(nl, &rt->arena_state.large_list);
+            nb = (JSMallocBlockHeader *)(nl + 1);
             nb->u.block_idx = JS_ARENA_FREE_NIL;
             nb->block_size_idx = 0xff;
             return nb->user_data;
@@ -2070,6 +2095,10 @@ static void js_arena_free_all(JSRuntime *rt)
         init_list_head(&s->arena_list[i]);
         init_list_head(&s->free_arena_list[i]);
     }
+    list_for_each_safe(el, el1, &s->large_list) {
+        rt->mf.js_free(rt->malloc_state.opaque, el);
+    }
+    init_list_head(&s->large_list);
 }
 
 void *js_calloc_rt(JSRuntime *rt, size_t count, size_t size)
@@ -2459,6 +2488,7 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     init_list_head(&rt->string_list);
 #endif
     init_list_head(&rt->job_list);
+    init_list_head(&rt->bc_files);
 
     if (JS_InitAtoms(rt))
         goto fail;
@@ -2975,6 +3005,47 @@ void JS_FreeRuntime(JSRuntime *rt)
 
     if (leak)
         abort();
+}
+
+/* Melt: whether JS_DiscardRuntime may be used: a class registered by the host with a finalizer needs its objects freed
+   one by one (JS_FreeContext, JS_FreeRuntime), the built-in classes' finalizers only give memory back */
+bool JS_CanDiscardRuntime(JSRuntime *rt)
+{
+    int i;
+    for (i = JS_CLASS_INIT_COUNT; i < rt->class_count; i++)
+        if (rt->class_array[i].class_id != 0 && rt->class_array[i].finalizer)
+            return false;
+    return true;
+}
+
+/* Melt: frees a runtime whose objects will not be looked at again (the page it served is gone) without freeing
+   them: JS_FreeRuntime frees the objects one by one and then runs the cycle collector over what is left (a page's
+   whole heap is in cycles), which took 3 s of a Mac II's navigation.  What has to happen does: the lazily read
+   files are closed (their file handles), the runtime finalizers run, and every block goes back to the allocator
+   (the 4 KB arenas and the large blocks, which are listed).  The contexts and values are not released; the host
+   must not use them afterwards.  Only when JS_CanDiscardRuntime(rt). */
+void JS_DiscardRuntime(JSRuntime *rt)
+{
+    struct list_head *el, *el1;
+
+    assert(JS_CanDiscardRuntime(rt));
+    rt->in_free = true;
+    list_for_each_safe(el, el1, &rt->bc_files) {
+        JSBCFile *f = list_entry(el, JSBCFile, link);
+        list_del(&f->link);
+        if (f->close)
+            f->close(f->opaque);
+    }
+    while (rt->finalizers) {
+        JSRuntimeFinalizerState *fs = rt->finalizers;
+        rt->finalizers = fs->next;
+        fs->finalizer(rt, fs->arg);
+    }
+    js_arena_free_all(rt);
+    {
+        JSMallocState *ms = &rt->malloc_state;
+        rt->mf.js_free(ms->opaque, rt);
+    }
 }
 
 JSContext *JS_NewContextRaw(JSRuntime *rt)
@@ -38668,6 +38739,7 @@ static void js_bcfile_release(JSRuntime *rt, JSBCFile *f)
     js_free_rt(rt, f->atoms);
     if (rt->bc_blk_file == f)
         rt->bc_blk_file = NULL;
+    list_del(&f->link);
     if (f->close)
         f->close(f->opaque);
     js_free_rt(rt, f);
@@ -42515,6 +42587,7 @@ JSValue JS_ReadObjectLazy(JSContext *ctx, size_t file_len, int flags,
         return JS_ThrowOutOfMemory(ctx);
     }
     f->ref_count = 1;
+    list_add_tail(&f->link, &rt->bc_files);
     f->read = read;
     f->close = close;
     f->opaque = opaque;
