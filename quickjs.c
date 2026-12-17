@@ -45,6 +45,18 @@
 #include "cutils.h"
 #include "list.h"
 #include "quickjs.h"
+
+/* Melt: speed for few bytes on the 68k (CMakeLists.txt MELT_QJS_MODE, ARCHITECTURE.md "Compiler and linker flags").  The file is built -Os;
+   with MELT_QJS_LEAN the functions marked MELT_HOT are built -O2: the interpreter loop and what it calls on nearly every bytecode (property
+   lookup, shapes, atoms, the GC and free paths, the allocator, strict equality, native calls, the bytecode reader), the ones the
+   prelude, a library's top level and a framework's render spend their samples in.  Nothing else is marked: the parser, the generator, the writer and the
+   builtins stay -Os.  MELT_QJS_HOT is the other way round (the file built -O2, the parser, writer and builtins -Os by pragma, below) and
+   builds the same sources for comparison. */
+#ifdef MELT_QJS_LEAN
+#define MELT_HOT __attribute__((optimize ("O2")))
+#else
+#define MELT_HOT
+#endif
 #include "libregexp.h"
 #include "dtoa.h"
 
@@ -770,7 +782,7 @@ struct JSStringRope {
     JSValue right;        /* might be the empty string */
 };
 
-static inline void *strv(JSString *p)
+MELT_HOT static inline void *strv(JSString *p)
 {
     JSStringSlice *slice;
     void **indirect;
@@ -1883,7 +1895,7 @@ static no_inline void *arena_calloc_large(JSRuntime *rt, size_t size)
     return b->user_data;
 }
 
-static void *js_arena_malloc(JSRuntime *rt, size_t size)
+MELT_HOT static void *js_arena_malloc(JSRuntime *rt, size_t size)
 {
     size_t total_size;
 
@@ -1922,7 +1934,7 @@ static void *js_arena_malloc(JSRuntime *rt, size_t size)
     }
 }
 
-static void js_arena_free(JSRuntime *rt, void *ptr)
+MELT_HOT static void js_arena_free(JSRuntime *rt, void *ptr)
 {
     JSMallocBlockHeader *b;
 
@@ -1957,7 +1969,7 @@ static void js_arena_free(JSRuntime *rt, void *ptr)
     }
 }
 
-static size_t js_arena_usable_size(JSRuntime *rt, const void *ptr)
+MELT_HOT static size_t js_arena_usable_size(JSRuntime *rt, const void *ptr)
 {
     const JSMallocBlockHeader *b;
 
@@ -1978,7 +1990,7 @@ static size_t js_arena_usable_size(JSRuntime *rt, const void *ptr)
     }
 }
 
-static void *js_arena_realloc(JSRuntime *rt, void *ptr, size_t size)
+MELT_HOT static void *js_arena_realloc(JSRuntime *rt, void *ptr, size_t size)
 {
     JSMallocBlockHeader *b;
 
@@ -2092,7 +2104,7 @@ void *js_calloc_rt(JSRuntime *rt, size_t count, size_t size)
     return ptr;
 }
 
-void *js_malloc_rt(JSRuntime *rt, size_t size)
+MELT_HOT void *js_malloc_rt(JSRuntime *rt, size_t size)
 {
     void *ptr;
     JSMallocState *s;
@@ -2121,7 +2133,7 @@ void *js_malloc_rt(JSRuntime *rt, size_t size)
     return ptr;
 }
 
-void js_free_rt(JSRuntime *rt, void *ptr)
+MELT_HOT void js_free_rt(JSRuntime *rt, void *ptr)
 {
     JSMallocState *s;
 
@@ -2140,7 +2152,7 @@ void js_free_rt(JSRuntime *rt, void *ptr)
     MELT_TICK(15);
 }
 
-void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
+MELT_HOT void *js_realloc_rt(JSRuntime *rt, void *ptr, size_t size)
 {
     size_t old_size;
     JSMallocState *s;
@@ -2204,7 +2216,7 @@ void *js_calloc(JSContext *ctx, size_t count, size_t size)
 }
 
 /* Throw out of memory in case of error */
-void *js_malloc(JSContext *ctx, size_t size)
+MELT_HOT void *js_malloc(JSContext *ctx, size_t size)
 {
     void *ptr;
     ptr = js_malloc_rt(ctx->rt, size);
@@ -2227,7 +2239,7 @@ void *js_mallocz(JSContext *ctx, size_t size)
     return ptr;
 }
 
-void js_free(JSContext *ctx, void *ptr)
+MELT_HOT void js_free(JSContext *ctx, void *ptr)
 {
     js_free_rt(ctx->rt, ptr);
 }
@@ -2702,7 +2714,7 @@ static JSString *js_alloc_string_rt(JSRuntime *rt, int max_len, int is_wide_char
     return str;
 }
 
-static JSString *js_alloc_string(JSContext *ctx, int max_len, int is_wide_char)
+MELT_HOT static JSString *js_alloc_string(JSContext *ctx, int max_len, int is_wide_char)
 {
     JSString *p;
     p = js_alloc_string_rt(ctx->rt, max_len, is_wide_char);
@@ -2716,7 +2728,7 @@ static JSString *js_alloc_string(JSContext *ctx, int max_len, int is_wide_char)
 static inline void js_free_string0(JSRuntime *rt, JSString *str);
 
 /* same as JS_FreeValueRT() but faster */
-static inline void js_free_string(JSRuntime *rt, JSString *str)
+MELT_HOT static inline void js_free_string(JSRuntime *rt, JSString *str)
 {
     if (--JS_REF_COUNT(str) <= 0)
         js_free_string0(rt, str);
@@ -3049,7 +3061,7 @@ void JS_SetContextOpaque(JSContext *ctx, void *opaque)
 
 /* set the new value and free the old value after (freeing the value
    can reallocate the object data) */
-static inline void set_value(JSContext *ctx, JSValue *pval, JSValue new_val)
+MELT_HOT static inline void set_value(JSContext *ctx, JSValue *pval, JSValue new_val)
 {
     JSValue old_val;
     old_val = *pval;
@@ -3378,7 +3390,7 @@ static inline uint32_t hash_string16(const uint16_t *str,
     return h ^ hash32(len);
 }
 
-static uint32_t hash_string(JSString *str, uint32_t h)
+MELT_HOT static uint32_t hash_string(JSString *str, uint32_t h)
 {
     if (str->is_wide_char)
         h = hash_string16(str16(str), str->len, h);
@@ -3595,7 +3607,7 @@ static JSAtom js_get_atom_index(JSRuntime *rt, JSAtomStruct *p)
 
 /* string case (internal). Return JS_ATOM_NULL if error. 'str' is
    freed. */
-static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
+MELT_HOT static JSAtom __JS_NewAtom(JSRuntime *rt, JSString *str, int atom_type)
 {
     uint32_t h, h1, i;
     JSAtomStruct *p;
@@ -3764,7 +3776,7 @@ static JSAtom __JS_NewAtomInit(JSRuntime *rt, const char *str, int len,
 }
 
 // XXX: `str` must be raw 8-bit contents. No UTF-8 encoded strings
-static JSAtom __JS_FindAtom(JSRuntime *rt, const char *str, size_t len,
+MELT_HOT static JSAtom __JS_FindAtom(JSRuntime *rt, const char *str, size_t len,
                             int atom_type)
 {
     uint32_t h, h1, i;
@@ -3790,7 +3802,7 @@ static JSAtom __JS_FindAtom(JSRuntime *rt, const char *str, size_t len,
     return JS_ATOM_NULL;
 }
 
-static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p)
+MELT_HOT static void JS_FreeAtomStruct(JSRuntime *rt, JSAtomStruct *p)
 {
     uint32_t i = p->hash_next;  /* atom_index */
     if (p->atom_type != JS_ATOM_TYPE_SYMBOL) {
@@ -4005,7 +4017,7 @@ static const char *JS_AtomGetStr(JSContext *ctx, char *buf, int buf_size, JSAtom
     return JS_AtomGetStrRT(ctx->rt, buf, buf_size, atom);
 }
 
-static JSValue __JS_AtomToValue(JSContext *ctx, JSAtom atom, bool force_string)
+MELT_HOT static JSValue __JS_AtomToValue(JSContext *ctx, JSAtom atom, bool force_string)
 {
     char buf[ATOM_GET_STR_BUF_SIZE];
 
@@ -4168,7 +4180,7 @@ void JS_FreeAtom(JSContext *ctx, JSAtom v)
         __JS_FreeAtom(ctx->rt, v);
 }
 
-void JS_FreeAtomRT(JSRuntime *rt, JSAtom v)
+MELT_HOT void JS_FreeAtomRT(JSRuntime *rt, JSAtom v)
 {
     if (!__JS_AtomIsConst(v))
         __JS_FreeAtom(rt, v);
@@ -5725,7 +5737,7 @@ static inline JSShape *get_shape_from_alloc(void *sh_alloc, size_t hash_size)
 
 /* one-past-the-end of the hash bucket array; buckets are addressed as
    prop_hash_end(sh)[-h - 1] for h in [0, prop_hash_mask], in BOTH layouts. */
-static inline uint32_t *prop_hash_end(JSShape *sh)
+MELT_HOT static inline uint32_t *prop_hash_end(JSShape *sh)
 {
     return sh->hash_table + sh->prop_hash_mask + 1;
 }
@@ -5828,7 +5840,7 @@ static void js_shape_hash_unlink(JSRuntime *rt, JSShape *sh)
 }
 
 /* create a new empty shape with prototype 'proto'. It is not hashed */
-static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
+MELT_HOT static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
                                            int hash_size, int prop_size)
 {
     JSRuntime *rt = ctx->rt;
@@ -5857,7 +5869,7 @@ static inline JSShape *js_new_shape_nohash(JSContext *ctx, JSObject *proto,
 }
 
 /* create a new empty shape with prototype 'proto' */
-static no_inline JSShape *js_new_shape2(JSContext *ctx, JSObject *proto,
+MELT_HOT static no_inline JSShape *js_new_shape2(JSContext *ctx, JSObject *proto,
                                         int hash_size, int prop_size)
 {
     JSRuntime *rt = ctx->rt;
@@ -5955,7 +5967,7 @@ static JSShape *js_dup_shape(JSShape *sh)
     return sh;
 }
 
-static void js_free_shape0(JSRuntime *rt, JSShape *sh)
+MELT_HOT static void js_free_shape0(JSRuntime *rt, JSShape *sh)
 {
     uint32_t i;
     JSShapeProperty *pr;
@@ -5975,7 +5987,7 @@ static void js_free_shape0(JSRuntime *rt, JSShape *sh)
     js_free_rt(rt, get_alloc_from_shape(sh));
 }
 
-static void js_free_shape(JSRuntime *rt, JSShape *sh)
+MELT_HOT static void js_free_shape(JSRuntime *rt, JSShape *sh)
 {
     if (unlikely(--JS_REF_COUNT(sh) <= 0)) {
         js_free_shape0(rt, sh);
@@ -5989,7 +6001,7 @@ static void js_free_shape_null(JSRuntime *rt, JSShape *sh)
 }
 
 /* make space to hold at least 'count' properties */
-static no_inline int resize_properties(JSContext *ctx, JSShape **psh,
+MELT_HOT static no_inline int resize_properties(JSContext *ctx, JSShape **psh,
                                        JSObject *p, uint32_t count)
 {
     JSShape *sh;
@@ -6138,7 +6150,7 @@ static int compact_properties(JSContext *ctx, JSObject *p)
     return 0;
 }
 
-static int add_shape_property(JSContext *ctx, JSShape **psh,
+MELT_HOT static int add_shape_property(JSContext *ctx, JSShape **psh,
                               JSObject *p, JSAtom atom, int prop_flags)
 {
     JSRuntime *rt = ctx->rt;
@@ -6202,7 +6214,7 @@ static JSShape *find_hashed_shape_proto(JSRuntime *rt, JSObject *proto)
 
 /* find a hashed shape matching sh + (prop, prop_flags). Return NULL if
    not found */
-static JSShape *find_hashed_shape_prop(JSRuntime *rt, JSShape *sh,
+MELT_HOT static JSShape *find_hashed_shape_prop(JSRuntime *rt, JSShape *sh,
                                        JSAtom atom, int prop_flags)
 {
     JSShape *sh1;
@@ -6285,7 +6297,7 @@ static inline bool js_class_has_small_body(JSClassID class_id)
 
 /* 'props[]' is used to initialized the object properties. The number
    of elements depends on the shape. */
-static JSValue JS_NewObjectFromShape3(JSContext *ctx, JSShape *sh, JSClassID class_id,
+MELT_HOT static JSValue JS_NewObjectFromShape3(JSContext *ctx, JSShape *sh, JSClassID class_id,
                                       JSProperty *props, bool lazy_fn)
 {
     JSObject *p;
@@ -6410,7 +6422,7 @@ static JSValue JS_NewObjectFromShape3(JSContext *ctx, JSShape *sh, JSClassID cla
     return JS_MKPTR(JS_TAG_OBJECT, p);
 }
 
-static inline JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID class_id,
+MELT_HOT static inline JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID class_id,
                                             JSProperty *props)
 {
     return JS_NewObjectFromShape3(ctx, sh, class_id, props, false);
@@ -7086,7 +7098,7 @@ JSValue JS_NewCClosure(JSContext *ctx, JSCClosure *func, const char *name,
     return func_obj;
 }
 
-static void free_property(JSRuntime *rt, JSProperty *pr, int prop_flags)
+MELT_HOT static void free_property(JSRuntime *rt, JSProperty *pr, int prop_flags)
 {
     if (unlikely(prop_flags & JS_PROP_TMASK)) {
         if ((prop_flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
@@ -7109,7 +7121,7 @@ static void free_property(JSRuntime *rt, JSProperty *pr, int prop_flags)
 static int js_lazy_fn_materialize(JSObject *p);
 #define MELT_LAZY_FN_ATOM(atom) ((atom) == JS_ATOM_length || (atom) == JS_ATOM_name || (atom) == JS_ATOM_prototype)
 
-static inline JSShapeProperty *find_own_property1(JSObject *p, JSAtom atom)
+MELT_HOT static inline JSShapeProperty *find_own_property1(JSObject *p, JSAtom atom)
 {
     JSShape *sh;
     JSShapeProperty *pr, *prop;
@@ -7130,7 +7142,7 @@ static inline JSShapeProperty *find_own_property1(JSObject *p, JSAtom atom)
     return NULL;
 }
 
-static inline JSShapeProperty *find_own_property(JSProperty **ppr,
+MELT_HOT static inline JSShapeProperty *find_own_property(JSProperty **ppr,
                                                  JSObject *p,
                                                  JSAtom atom)
 {
@@ -7275,7 +7287,7 @@ static void js_bytecode_function_finalizer(JSRuntime *rt, JSValueConst val)
     }
 }
 
-static void js_bytecode_function_mark(JSRuntime *rt, JSValueConst val,
+MELT_HOT static void js_bytecode_function_mark(JSRuntime *rt, JSValueConst val,
                                       JS_MarkFunc *mark_func)
 {
     JSObject *p = JS_VALUE_GET_OBJ(val);
@@ -7348,7 +7360,7 @@ static void js_for_in_iterator_mark(JSRuntime *rt, JSValueConst val,
     JS_MarkValue(rt, it->obj, mark_func);
 }
 
-static void free_object(JSRuntime *rt, JSObject *p)
+MELT_HOT static void free_object(JSRuntime *rt, JSObject *p)
 {
     int i;
     bool is_plain;
@@ -7400,7 +7412,7 @@ static void free_object(JSRuntime *rt, JSObject *p)
     }
 }
 
-static void free_gc_object(JSRuntime *rt, JSGCObjectHeader *gp)
+MELT_HOT static void free_gc_object(JSRuntime *rt, JSGCObjectHeader *gp)
 {
     switch(JS_GC_TYPE(gp)) {
     case JS_GC_OBJ_TYPE_JS_OBJECT:
@@ -7432,7 +7444,7 @@ static void free_zero_refcount(JSRuntime *rt)
 }
 
 /* called with the ref_count of 'v' reaches zero. */
-static void js_free_value_rt(JSRuntime *rt, JSValue v)
+MELT_HOT static void js_free_value_rt(JSRuntime *rt, JSValue v)
 {
     uint32_t tag = JS_VALUE_GET_TAG(v);
 
@@ -7498,7 +7510,7 @@ static void js_free_value_rt(JSRuntime *rt, JSValue v)
     }
 }
 
-void JS_FreeValueRT(JSRuntime *rt, JSValue v)
+MELT_HOT void JS_FreeValueRT(JSRuntime *rt, JSValue v)
 {
     if (JS_VALUE_HAS_REF_COUNT(v)) {
         void *p = JS_VALUE_GET_PTR(v);
@@ -7558,7 +7570,7 @@ static void mark_weak_map_value(JSRuntime *rt, JSWeakRefRecord *first_weak_ref, 
     }
 }
 
-static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
+MELT_HOT static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
                           JS_MarkFunc *mark_func)
 {
     switch(JS_GC_TYPE(gp)) {
@@ -7670,7 +7682,7 @@ static void mark_children(JSRuntime *rt, JSGCObjectHeader *gp,
     }
 }
 
-static void gc_decref_child(JSRuntime *rt, JSGCObjectHeader *p)
+MELT_HOT static void gc_decref_child(JSRuntime *rt, JSGCObjectHeader *p)
 {
     assert(JS_REF_COUNT(p) > 0);
     JS_REF_COUNT(p)--;
@@ -7680,7 +7692,7 @@ static void gc_decref_child(JSRuntime *rt, JSGCObjectHeader *p)
     }
 }
 
-static void gc_decref(JSRuntime *rt)
+MELT_HOT static void gc_decref(JSRuntime *rt)
 {
     struct list_head *el, *el1;
     JSGCObjectHeader *p;
@@ -7703,7 +7715,7 @@ static void gc_decref(JSRuntime *rt)
     }
 }
 
-static void gc_scan_incref_child(JSRuntime *rt, JSGCObjectHeader *p)
+MELT_HOT static void gc_scan_incref_child(JSRuntime *rt, JSGCObjectHeader *p)
 {
     JS_REF_COUNT(p)++;
     if (JS_REF_COUNT(p) == 1) {
@@ -7715,12 +7727,12 @@ static void gc_scan_incref_child(JSRuntime *rt, JSGCObjectHeader *p)
     }
 }
 
-static void gc_scan_incref_child2(JSRuntime *rt, JSGCObjectHeader *p)
+MELT_HOT static void gc_scan_incref_child2(JSRuntime *rt, JSGCObjectHeader *p)
 {
     JS_REF_COUNT(p)++;
 }
 
-static void gc_scan(JSRuntime *rt)
+MELT_HOT static void gc_scan(JSRuntime *rt)
 {
     struct list_head *el;
     JSGCObjectHeader *p;
@@ -7742,7 +7754,7 @@ static void gc_scan(JSRuntime *rt)
     }
 }
 
-static void gc_free_cycles(JSRuntime *rt)
+MELT_HOT static void gc_free_cycles(JSRuntime *rt)
 {
     struct list_head *el, *el1;
     JSGCObjectHeader *p;
@@ -7793,7 +7805,7 @@ static void gc_free_cycles(JSRuntime *rt)
     init_list_head(&rt->gc_zero_ref_count_list);
 }
 
-void JS_RunGC(JSRuntime *rt)
+MELT_HOT void JS_RunGC(JSRuntime *rt)
 {
     /* decrement the reference of the children of each object. mark =
        1 after this pass. */
@@ -8670,7 +8682,7 @@ static void dbuf_put_sleb128(DynBuf *s, int32_t v1)
     dbuf_put_leb128(s, (2 * v) ^ -(v >> 31));
 }
 
-static int get_leb128(uint32_t *pval, const uint8_t *buf,
+MELT_HOT static int get_leb128(uint32_t *pval, const uint8_t *buf,
                       const uint8_t *buf_end)
 {
     const uint8_t *ptr = buf;
@@ -9304,7 +9316,7 @@ static no_inline __exception int __js_poll_interrupts(JSContext *ctx)
     return 0;
 }
 
-static inline __exception int js_poll_interrupts(JSContext *ctx)
+MELT_HOT static inline __exception int js_poll_interrupts(JSContext *ctx)
 {
     if (unlikely(--ctx->interrupt_counter <= 0)) {
         return __js_poll_interrupts(ctx);
@@ -9764,7 +9776,7 @@ static int JS_AutoInitProperty(JSContext *ctx, JSObject *p, JSAtom prop,
     return 0;
 }
 
-static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
+MELT_HOT static JSValue JS_GetPropertyInternal(JSContext *ctx, JSValueConst obj,
                                       JSAtom prop, JSValueConst this_obj,
                                       bool throw_ref_error)
 {
@@ -10630,7 +10642,7 @@ JSAtom JS_ValueToAtom(JSContext *ctx, JSValueConst val)
     return JS_ValueToAtomInternal(ctx, val, /*flags*/0);
 }
 
-static bool js_get_fast_array_element(JSContext *ctx, JSObject *p,
+MELT_HOT static bool js_get_fast_array_element(JSContext *ctx, JSObject *p,
                                       uint32_t idx, JSValue *pval)
 {
     switch(p->class_id) {
@@ -10814,7 +10826,7 @@ JSValue JS_GetPropertyStr(JSContext *ctx, JSValueConst this_obj,
 
 /* Note: the property value is not initialized. Return NULL if memory
    error. */
-static JSProperty *add_property(JSContext *ctx,
+MELT_HOT static JSProperty *add_property(JSContext *ctx,
                                 JSObject *p, JSAtom prop, int prop_flags)
 {
     JSShape *sh, *new_sh;
@@ -11216,7 +11228,7 @@ static void js_free_desc(JSContext *ctx, JSPropertyDescriptor *desc)
    the new property is not added and an error is raised.
    'obj' must be an object when obj != this_obj.
    */
-static int JS_SetPropertyInternal2(JSContext *ctx, JSValueConst obj, JSAtom prop,
+MELT_HOT static int JS_SetPropertyInternal2(JSContext *ctx, JSValueConst obj, JSAtom prop,
                                    JSValue val, JSValueConst this_obj, int flags)
 {
     JSObject *p, *p1;
@@ -11495,7 +11507,7 @@ int JS_SetProperty(JSContext *ctx, JSValueConst this_obj, JSAtom prop, JSValue v
 }
 
 /* flags can be JS_PROP_THROW or JS_PROP_THROW_STRICT */
-int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
+MELT_HOT int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
                         JSValue prop, JSValue val, int flags)
 {
     if (likely(JS_VALUE_GET_TAG(this_obj) == JS_TAG_OBJECT &&
@@ -11704,7 +11716,7 @@ static int get_prop_flags(int flags, int def_flags)
     return (flags & mask) | (def_flags & ~mask);
 }
 
-static int JS_CreateProperty(JSContext *ctx, JSObject *p,
+MELT_HOT static int JS_CreateProperty(JSContext *ctx, JSObject *p,
                              JSAtom prop, JSValueConst val,
                              JSValueConst getter, JSValueConst setter,
                              int flags)
@@ -11896,7 +11908,7 @@ static int js_update_property_flags(JSContext *ctx, JSObject *p,
    define_own_property callback.
    return -1 (exception), false or true.
 */
-int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
+MELT_HOT int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
                       JSAtom prop, JSValueConst val,
                       JSValueConst getter, JSValueConst setter, int flags)
 {
@@ -16267,7 +16279,7 @@ static no_inline __exception int js_binary_arith_slow(JSContext *ctx, JSValue *s
     return -1;
 }
 
-static no_inline __exception int js_add_slow(JSContext *ctx, JSValue *sp)
+MELT_HOT static no_inline __exception int js_add_slow(JSContext *ctx, JSValue *sp)
 {
     JSValue op1, op2;
     uint32_t tag1, tag2;
@@ -16948,7 +16960,7 @@ static no_inline int js_shr_slow(JSContext *ctx, JSValue *sp)
     return -1;
 }
 
-static bool js_strict_eq2(JSContext *ctx, JSValueConst op1, JSValueConst op2,
+MELT_HOT static bool js_strict_eq2(JSContext *ctx, JSValueConst op1, JSValueConst op2,
                           JSStrictEqModeEnum eq_mode)
 {
     bool res;
@@ -17084,7 +17096,7 @@ static bool js_same_value_zero(JSContext *ctx, JSValueConst op1, JSValueConst op
     return js_strict_eq2(ctx, op1, op2, JS_EQ_SAME_VALUE_ZERO);
 }
 
-static no_inline int js_strict_eq_slow(JSContext *ctx, JSValue *sp,
+MELT_HOT static no_inline int js_strict_eq_slow(JSContext *ctx, JSValue *sp,
                                        bool is_neq)
 {
     bool res;
@@ -19001,7 +19013,7 @@ static void close_lexical_var(JSContext *ctx, JSFunctionBytecode *b,
 #define JS_CALL_FLAG_COPY_ARGV   (1 << 1)
 #define JS_CALL_FLAG_GENERATOR   (1 << 2)
 
-static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
+MELT_HOT static JSValue js_call_c_function(JSContext *ctx, JSValueConst func_obj,
                                   JSValueConst this_obj,
                                   int argc, JSValueConst *argv, int flags)
 {
@@ -19193,7 +19205,7 @@ static bool needs_backtrace(JSValue exc)
 }
 
 /* argv[] is modified if (flags & JS_CALL_FLAG_COPY_ARGV) = 0. */
-static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
+MELT_HOT static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                                JSValueConst this_obj, JSValueConst new_target,
                                int argc, JSValueConst *argv, int flags)
 {
@@ -23262,6 +23274,14 @@ static JSValue js_async_generator_function_call(JSContext *ctx,
     js_async_generator_free(ctx->rt, s);
     return JS_EXCEPTION;
 }
+
+/* Melt: the parser, the bytecode generator and the bytecode writer run once per script that is not shipped and cost a lot of code at
+   -O2 (+103 KB of the 68k build's JS segment for the parser and generator, +9 KB for the writer, for 0.1 to 0.6% of the samples of a
+   page whose libraries ship); built -Os when MELT_QJS_HOT is defined (CMakeLists.txt MELT_QJS_MODE=hot compiles this file -O2). */
+#ifdef MELT_QJS_HOT
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+#endif
 
 /* JS parser */
 
@@ -34220,7 +34240,7 @@ static JSFunctionDef *js_new_function_def(JSContext *ctx,
 
 #endif // QJS_DISABLE_PARSER
 
-static void free_bytecode_atoms(JSRuntime *rt,
+MELT_HOT static void free_bytecode_atoms(JSRuntime *rt,
                                 const uint8_t *bc_buf, int bc_len,
                                 bool use_short_opcodes)
 {
@@ -40333,7 +40353,7 @@ static int bc_put_atom(BCWriterState *s, JSAtom atom)
     return 0;
 }
 
-static uint32_t bc_csum(const uint8_t *p, size_t n)
+MELT_HOT static uint32_t bc_csum(const uint8_t *p, size_t n)
 {
     uint32_t a, b, c, h;
     size_t i;
@@ -41089,6 +41109,10 @@ uint8_t *JS_WriteObject(JSContext *ctx, size_t *psize, JSValueConst obj,
     return JS_WriteObject2(ctx, psize, obj, flags, NULL);
 }
 
+#ifdef MELT_QJS_HOT
+#pragma GCC pop_options
+#endif
+
 typedef struct BCReaderState {
     JSContext *ctx;
     const uint8_t *buf_start, *ptr, *buf_end;
@@ -41212,7 +41236,7 @@ static int bc_get_u64(BCReaderState *s, uint64_t *pval)
     return 0;
 }
 
-static int bc_get_leb128(BCReaderState *s, uint32_t *pval)
+MELT_HOT static int bc_get_leb128(BCReaderState *s, uint32_t *pval)
 {
     int ret;
     ret = get_leb128(pval, s->ptr, s->buf_end);
@@ -41260,7 +41284,7 @@ static int bc_get_buf(BCReaderState *s, void *buf, uint32_t buf_len)
     return 0;
 }
 
-static int bc_idx_to_atom(BCReaderState *s, JSAtom *patom, uint32_t idx)
+MELT_HOT static int bc_idx_to_atom(BCReaderState *s, JSAtom *patom, uint32_t idx)
 {
     JSAtom atom;
 
@@ -41295,7 +41319,7 @@ static int bc_get_atom(BCReaderState *s, JSAtom *patom)
     }
 }
 
-static JSString *JS_ReadString(BCReaderState *s)
+MELT_HOT static JSString *JS_ReadString(BCReaderState *s)
 {
     uint32_t len;
     size_t size;
@@ -41467,7 +41491,7 @@ static int BC_add_object_ref(BCReaderState *s, JSValue obj)
 
 /* Melt: reads a function's body (see JS_WriteFunctionBody) into b, whose cpool, vardefs and byte_code
    room (bc_buf) are allocated and zeroed, and whose header is read */
-static int JS_ReadFunctionBody(BCReaderState *s, JSFunctionBytecode *b, int local_count,
+MELT_HOT static int JS_ReadFunctionBody(BCReaderState *s, JSFunctionBytecode *b, int local_count,
                                uint8_t *bc_buf, bool has_debug_info)
 {
     JSContext *ctx = s->ctx;
@@ -41574,7 +41598,7 @@ static int JS_ReadFunctionBody(BCReaderState *s, JSFunctionBytecode *b, int loca
     return 0;
 }
 
-static JSValue JS_ReadFunctionTag(BCReaderState *s)
+MELT_HOT static JSValue JS_ReadFunctionTag(BCReaderState *s)
 {
     JSContext *ctx = s->ctx;
     JSFunctionBytecode bc, *b;
@@ -42198,7 +42222,7 @@ static JSValue JS_ReadObjectValue(BCReaderState *s)
 static JSValue JS_ReadMap(BCReaderState *s);
 static JSValue JS_ReadSet(BCReaderState *s);
 
-static JSValue JS_ReadObjectRec(BCReaderState *s)
+MELT_HOT static JSValue JS_ReadObjectRec(BCReaderState *s)
 {
     JSContext *ctx = s->ctx;
     uint8_t tag;
@@ -42631,6 +42655,14 @@ static int js_bc_load_body(JSContext *ctx, JSFunctionBytecode *b)
     js_bcfile_release(rt, f);
     return ret;
 }
+
+/* Melt: the builtins' functions (the String, Array, Object, RegExp, Date, JSON, Promise, typed array, ... methods and their intrinsics) take
+   -O2 +156 KB of the 68k JS segment and none is among the 25 most sampled functions of the prelude, jQuery, React or Vue; built -Os when
+   MELT_QJS_HOT is defined (to the end of the file). */
+#ifdef MELT_QJS_HOT
+#pragma GCC push_options
+#pragma GCC optimize ("Os")
+#endif
 
 /*******************************************************************/
 /* runtime functions & objects */
@@ -67068,3 +67100,7 @@ uintptr_t js_std_cmd(int cmd, ...) {
 #undef malloc
 #undef free
 #undef realloc
+
+#ifdef MELT_QJS_HOT
+#pragma GCC pop_options
+#endif
